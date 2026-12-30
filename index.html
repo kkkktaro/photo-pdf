@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>品物ラベルPDF</title>
+<meta name="claude:search" content="品物の写真に番号と商品名を入れてPDFにするスマホ向けアプリ。写真を撮り、番号を置きたい場所をタップし、商品名を入力してA4のPDFを保存する。">
+<style>
+:root{--bg:#e8ecef;--card:#fff;--ink:#17222b;--sub:#566570;--accent:#c5221f;--line:#c3ccd3;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#11181e;--card:#1c262e;--ink:#eef3f6;--sub:#a3b2bd;--accent:#e0483f;--line:#3a4954;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#11181e;--card:#1c262e;--ink:#eef3f6;--sub:#a3b2bd;--accent:#e0483f;--line:#3a4954;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 -apple-system,"Hiragino Sans",sans-serif}
+main{max-width:480px;margin:auto;padding:16px}
+h1{font-size:20px;margin:0 0 8px}
+h2{font-size:16px;margin:20px 0 8px}
+button,.btn{display:block;width:100%;min-height:50px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font:600 16px/1 inherit;font-family:inherit;text-align:center;cursor:pointer}
+.btn{line-height:50px;background:var(--accent);border-color:var(--accent);color:#fff}
+.main{background:var(--accent);border-color:var(--accent);color:#fff}
+button:disabled{opacity:.4}
+.row{display:flex;gap:8px;margin-top:8px}
+input[type=text]{width:100%;min-height:48px;padding:8px 12px;font-size:17px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink)}
+input[type=file]{position:absolute;opacity:0;width:1px;height:1px}
+input:focus-visible+.btn{outline:3px solid var(--ink)}
+canvas{display:block;width:100%;background:#fff;border:1px solid var(--line);touch-action:manipulation}
+p{margin:6px 0;color:var(--sub);font-size:14px}
+</style>
+</head>
+<body>
+<main>
+<h1>品物ラベルPDF</h1>
+<h2>1. 写真を撮る</h2>
+<input type="file" id="file" accept="image/*">
+<label class="btn" for="file">撮影する・写真を選ぶ</label>
+<h2>2. 番号を入れたい場所をタップ</h2>
+<canvas id="c" width="1240" height="1754" aria-label="仕上がりの見本"></canvas>
+<div class="row"><button id="undo">ひとつ戻す</button><button id="clear">番号を全部消す</button></div>
+<h2>3. 番号ごとに商品名を入力</h2>
+<div id="names"></div>
+<h2>4. 保存する</h2>
+<button id="add">このページを追加して次の品物へ</button>
+<div class="row"><button class="main" id="save">NASに保存（PDF）</button></div>
+<div class="row"><button id="photo">写真に保存（画像）</button></div>
+<p>NASは「ファイルに保存」→NASのフォルダ、写真は「画像を保存」を選びます。</p>
+<p id="msg" role="status"></p>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.2/jspdf.umd.min.js"></script>
+<script>
+const $=id=>document.getElementById(id),c=$('c'),x=c.getContext('2d');
+let img=null,marks=[],pages=[],box=null,dl=null;
+if(window.claude&&claude.use)claude.use('downloads').then(d=>dl=d);
+function draw(){
+  x.fillStyle='#fff';x.fillRect(0,0,1240,1754);
+  x.textAlign='center';x.textBaseline='middle';
+  if(img){
+    const s=Math.min(1080/img.width,1300/img.height),w=img.width*s,h=img.height*s;
+    box={x:(1240-w)/2,y:80+(1300-h)/2,w,h};
+    x.drawImage(img,box.x,box.y,w,h);
+  }else{
+    box=null;x.fillStyle='#8a949c';x.font='44px sans-serif';x.fillText('ここに写真が入ります',620,730);
+  }
+  marks.forEach((m,i)=>{
+    const px=box.x+m.x*box.w,py=box.y+m.y*box.h;
+    x.beginPath();x.arc(px,py,42,0,7);x.fillStyle='#c5221f';x.fill();
+    x.lineWidth=6;x.strokeStyle='#fff';x.stroke();
+    x.fillStyle='#fff';x.font='bold 46px sans-serif';x.fillText(i+1,px,py+3);
+  });
+  const cols=marks.length>5?2:1,w=1080/cols,rows=Math.ceil(marks.length/cols);
+  x.textAlign='left';x.fillStyle='#111';
+  marks.forEach((m,i)=>{
+    const t=(i+1)+'. '+m.name,left=80+Math.floor(i/rows)*w,y=1440+(i%rows)*64;
+    let size=48;
+    do{x.font='bold '+size+'px sans-serif';size-=2}while(x.measureText(t).width>w-30&&size>20);
+    x.fillText(t,left,y,w-30);
+  });
+  $('save').disabled=$('photo').disabled=!img&&!pages.length;
+  $('add').disabled=!img;
+  $('undo').disabled=$('clear').disabled=!marks.length;
+  $('save').textContent='NASに保存（PDF・'+(pages.length+(img?1:0))+'ページ）';
+}
+$('file').onchange=e=>{
+  const f=e.target.files[0];if(!f)return;
+  const i=new Image(),u=URL.createObjectURL(f);
+  i.onload=()=>{img=i;marks=[];list();URL.revokeObjectURL(u);$('msg').textContent='';draw()};
+  i.onerror=()=>$('msg').textContent='この写真は読み込めませんでした。別の写真を選んでください。';
+  i.src=u;e.target.value='';
+};
+c.onclick=e=>{
+  if(!box)return;
+  const r=c.getBoundingClientRect(),px=(e.clientX-r.left)*1240/r.width,py=(e.clientY-r.top)*1754/r.height;
+  const m={x:(px-box.x)/box.w,y:(py-box.y)/box.h};
+  if(m.x<0||m.x>1||m.y<0||m.y>1)return;
+  if(marks.length>=10){$('msg').textContent='番号は1ページに10個までです。';return}
+  m.name='';marks.push(m);list();draw();
+};
+$('undo').onclick=()=>{marks.pop();list();draw()};
+$('clear').onclick=()=>{marks=[];list();draw()};
+function list(){
+  const box=$('names');box.textContent='';
+  if(!marks.length){const p=document.createElement('p');p.textContent='写真をタップすると入力欄が出ます。';box.append(p)}
+  marks.forEach((m,i)=>{
+    const n=document.createElement('input');
+    n.type='text';n.value=m.name;n.placeholder=(i+1)+'の商品名';n.setAttribute('aria-label',n.placeholder);
+    n.style.marginBottom='8px';n.oninput=()=>{m.name=n.value;draw()};
+    box.append(n);
+  });
+}
+const shot=()=>c.toDataURL('image/jpeg',0.9);
+const canShare=files=>navigator.canShare&&navigator.canShare({files});
+$('photo').onclick=async()=>{
+  const all=img?[...pages,shot()]:pages;
+  const files=all.map((u,i)=>new File([Uint8Array.from(atob(u.split(',')[1]),ch=>ch.charCodeAt(0))],'photo_'+(i+1)+'.jpg',{type:'image/jpeg'}));
+  if(!canShare(files)){$('msg').textContent='この開き方では写真に保存できません。SafariでURLを開いてください。';return}
+  try{await navigator.share({files})}
+  catch(e){if(e.name!=='AbortError')$('msg').textContent='写真に保存できませんでした。もう一度押してください。'}
+};
+$('add').onclick=()=>{
+  pages.push(shot());img=null;marks=[];list();draw();
+  $('msg').textContent=pages.length+'ページ追加しました。次の写真を撮ってください。';
+};
+$('save').onclick=async()=>{
+  try{
+    const all=img?[...pages,shot()]:pages,pdf=new jspdf.jsPDF({unit:'mm',format:'a4'});
+    all.forEach((p,i)=>{if(i)pdf.addPage();pdf.addImage(p,'JPEG',0,0,210,297)});
+    const d=new Date(),day=d.getFullYear()+String(d.getMonth()+1).padStart(2,'0')+String(d.getDate()).padStart(2,'0');
+    let last={};try{last=JSON.parse(localStorage.getItem('seq'))||{}}catch(e){}
+    const no=last.day===day?last.no+1:1,name=day+'_'+no+'.pdf';
+    const blob=pdf.output('blob'),files=[new File([blob],name,{type:'application/pdf'})];
+    if(canShare(files))await navigator.share({files});
+    else if(dl)await dl.save({filename:name,data:blob});
+    else pdf.save(name);
+    try{localStorage.setItem('seq',JSON.stringify({day,no}))}catch(e){}
+    $('msg').textContent=name+' を書き出しました。';
+  }catch(e){if(e.name!=='AbortError')$('msg').textContent='保存できませんでした。もう一度ボタンを押してください。'}
+};
+list();draw();
+</script>
+</body>
+</html>
